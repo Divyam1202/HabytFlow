@@ -173,6 +173,8 @@ export function HabitProvider({ children }: { children: React.ReactNode }) {
   const [isInitialized, setIsInitialized] = useState<boolean>(false)
   const [hasHydratedState, setHasHydratedState] = useState(false)
   const loadedStateRef = useRef<Record<string, unknown> | null>(null)
+  const hydratedIdentityRef = useRef<string | null | undefined>(undefined)
+  const allowResetRef = useRef(false)
 
   const storageKey = useMemo(
     () => (user?.id ? `habitflow_state_${user.id}` : "habitflow_state"),
@@ -182,6 +184,18 @@ export function HabitProvider({ children }: { children: React.ReactNode }) {
   // Hydration
   useEffect(() => {
     if (isLoading) return;
+
+    // The provider outlives sign-out/sign-in transitions. State from the
+    // previous identity must never be hydrated or persisted for the next one.
+    const identity = isAuthenticated ? user?.id ?? null : null
+    let cancelled = false
+
+    if (hydratedIdentityRef.current !== identity) {
+      hydratedIdentityRef.current = undefined
+      loadedStateRef.current = null
+      allowResetRef.current = false
+      setHasHydratedState(false)
+    }
 
     const loadState = async () => {
       let parsed = null;
@@ -223,6 +237,8 @@ export function HabitProvider({ children }: { children: React.ReactNode }) {
           if (saved) parsed = JSON.parse(saved)
         } catch { }
       }
+
+      if (cancelled) return
 
       if (parsed) {
         const localHasInitialized = localStorage.getItem('habitflow_has_initialized') === 'true'
@@ -316,6 +332,8 @@ export function HabitProvider({ children }: { children: React.ReactNode }) {
           setHasHydratedState(true)
         }
       }
+      if (cancelled) return
+      hydratedIdentityRef.current = identity
       setMounted(true)
     };
 
@@ -328,11 +346,12 @@ export function HabitProvider({ children }: { children: React.ReactNode }) {
           const res = await fetch('/api/user-state', { cache: 'no-store' });
           if (res.ok) {
             const data = await res.json();
+            if (cancelled) return
             if (data.stateData) {
               const parsed = JSON.parse(data.stateData);
               if (parsed) {
                 setCurrentSystemDate(parsed.currentSystemDate || getLocalYYYYMMDD())
-                setTrackingStartedAt(typeof parsed.trackingStartedAt === 'string' ? parsed.trackingStartedAt : trackingStartedAt)
+                setTrackingStartedAt((current) => typeof parsed.trackingStartedAt === 'string' ? parsed.trackingStartedAt : current)
                 setTodayHabits(parsed.todayHabits || [])
                 setTodayNutrition(parsed.todayNutrition || INITIAL_NUTRITION)
                 setTodayActivity(parsed.todayActivity || INITIAL_ACTIVITY)
@@ -348,12 +367,21 @@ export function HabitProvider({ children }: { children: React.ReactNode }) {
     };
 
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [storageKey, user?.id, isLoading, isAuthenticated, trackingStartedAt]);
+    return () => {
+      cancelled = true
+      window.removeEventListener('focus', onFocus);
+    }
+  }, [storageKey, user?.id, isLoading, isAuthenticated]);
 
   // Persistence & Rollover Check
   useEffect(() => {
     if (!mounted || isLoading || !hasHydratedState) return
+
+    // Never persist state that was hydrated for a different identity. This
+    // prevents a sign-out/sign-in transition from overwriting the incoming
+    // user's tracked state with the previous user's empty/preview state.
+    const identity = isAuthenticated ? user?.id ?? null : null
+    if (hydratedIdentityRef.current !== identity) return
 
     const stateToSave = {
       ...(loadedStateRef.current || {}),
@@ -366,6 +394,9 @@ export function HabitProvider({ children }: { children: React.ReactNode }) {
 
     if (isAuthenticated) {
       const timer = setTimeout(() => {
+        // A late timer from the previous identity must never post to the new one.
+        if (hydratedIdentityRef.current !== identity) return
+
         fetch('/api/user-state', {
           method: 'POST',
           headers: {
@@ -377,13 +408,26 @@ export function HabitProvider({ children }: { children: React.ReactNode }) {
               typeof window !== 'undefined'
                 ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata'
                 : 'Asia/Kolkata',
+            ...(allowResetRef.current ? { allowReset: true } : {}),
           }),
         })
           .then(async (res) => {
             console.log('POST /api/user-state', res.status);
 
+            if (res.status === 409) {
+              // Server refused to overwrite tracked state with empty/preview state.
+              // This is expected for background sync — keep local state and inform the user.
+              const body = await res.json().catch(() => ({}))
+              console.error('Sync rejected (409):', body.error)
+              toast.error('Sync failed: changes may not have been saved to the server.')
+              return
+            }
+
             if (!res.ok) {
               console.error('Sync failed:', await res.text());
+            } else if (allowResetRef.current) {
+              // The explicit reset has been persisted; restore normal guards.
+              allowResetRef.current = false
             }
           })
           .catch((e) => {
@@ -393,7 +437,7 @@ export function HabitProvider({ children }: { children: React.ReactNode }) {
 
       return () => clearTimeout(timer);
     }
-  }, [currentSystemDate, trackingStartedAt, todayHabits, todayNutrition, todayActivity, gridData, heatmapData, isInitialized, mounted, isAuthenticated, isLoading, hasHydratedState, storageKey]);
+  }, [currentSystemDate, trackingStartedAt, todayHabits, todayNutrition, todayActivity, gridData, heatmapData, isInitialized, mounted, isAuthenticated, isLoading, hasHydratedState, storageKey, user?.id]);
 
   const initializeJourney = () => {
     const now = new Date().toISOString()
@@ -410,6 +454,9 @@ export function HabitProvider({ children }: { children: React.ReactNode }) {
     }
     localStorage.setItem('habitflow_has_initialized', 'true')
     loadedStateRef.current = nextState
+    // Explicit user action: allow this blank slate to replace preview data,
+    // even though the server may already treat that preview as tracked.
+    allowResetRef.current = true
     setHasHydratedState(true)
     setIsInitialized(true)
     setGridData([])
@@ -556,14 +603,23 @@ export function HabitProvider({ children }: { children: React.ReactNode }) {
       loadedStateRef.current = stateToSave
 
       toast.promise(
-        fetch('/api/user-state', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ 
-            stateData: JSON.stringify(stateToSave),
-            timezone: typeof window !== 'undefined' ? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata') : 'Asia/Kolkata'
-          })
-        }),
+        (async () => {
+          const res = await fetch('/api/user-state', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 
+              stateData: JSON.stringify(stateToSave),
+              timezone: typeof window !== 'undefined' ? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata') : 'Asia/Kolkata'
+            })
+          });
+          if (res.status === 409) {
+            const body = await res.json().catch(() => ({}))
+            throw new Error(body.error || 'Changes conflict with server state.')
+          }
+          if (!res.ok) {
+            throw new Error(`Sync failed: ${res.status}`)
+          }
+        })(),
         {
           loading: 'Syncing habit securely...',
           success: 'Habit saved and synced across all devices!',
@@ -600,14 +656,23 @@ export function HabitProvider({ children }: { children: React.ReactNode }) {
       loadedStateRef.current = stateToSave
 
       toast.promise(
-        fetch('/api/user-state', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ 
-            stateData: JSON.stringify(stateToSave),
-            timezone: typeof window !== 'undefined' ? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata') : 'Asia/Kolkata'
-          })
-        }),
+        (async () => {
+          const res = await fetch('/api/user-state', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 
+              stateData: JSON.stringify(stateToSave),
+              timezone: typeof window !== 'undefined' ? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata') : 'Asia/Kolkata'
+            })
+          });
+          if (res.status === 409) {
+            const body = await res.json().catch(() => ({}))
+            throw new Error(body.error || 'Changes conflict with server state.')
+          }
+          if (!res.ok) {
+            throw new Error(`Sync failed: ${res.status}`)
+          }
+        })(),
         {
           loading: 'Syncing edits securely...',
           success: 'Habit changes saved and synced!',
@@ -624,6 +689,12 @@ export function HabitProvider({ children }: { children: React.ReactNode }) {
       const updatedGridData = gridData.filter(h => h.id !== id);
       const updatedTodayHabits = todayHabits.filter(x => x !== id);
 
+      // Deleting the final habit is an intentional reset to an empty tracked
+      // state. Without this, the server's overwrite guard would reject it.
+      if (updatedGridData.length === 0) {
+        allowResetRef.current = true
+      }
+
       setGridData(updatedGridData);
       setTodayHabits(updatedTodayHabits);
 
@@ -638,14 +709,24 @@ export function HabitProvider({ children }: { children: React.ReactNode }) {
       loadedStateRef.current = stateToSave
 
       toast.promise(
-        fetch('/api/user-state', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ 
-            stateData: JSON.stringify(stateToSave),
-            timezone: typeof window !== 'undefined' ? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata') : 'Asia/Kolkata'
-          })
-        }),
+        (async () => {
+          const res = await fetch('/api/user-state', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 
+              stateData: JSON.stringify(stateToSave),
+              timezone: typeof window !== 'undefined' ? (Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata') : 'Asia/Kolkata',
+              ...(allowResetRef.current ? { allowReset: true } : {})
+            })
+          });
+          if (res.status === 409) {
+            const body = await res.json().catch(() => ({}))
+            throw new Error(body.error || 'Changes conflict with server state.')
+          }
+          if (!res.ok) {
+            throw new Error(`Sync failed: ${res.status}`)
+          }
+        })(),
         {
           loading: 'Deleting habit...',
           success: 'Habit deleted and synced!',

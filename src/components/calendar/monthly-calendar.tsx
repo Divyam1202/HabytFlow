@@ -5,6 +5,7 @@ import { useHabitStore } from '@/stores/habit-store'
 import { startOfMonth, endOfMonth, eachDayOfInterval, format, isSameDay, getDay } from 'date-fns'
 import { DayDetailsModal } from './day-details-modal'
 import { MonthSelector } from '@/components/habits/month-selector'
+import { toLocalDateKey } from '@/utils/date-utils'
 
 interface MonthlyCalendarProps {
   habits: any[]
@@ -24,11 +25,11 @@ export function MonthlyCalendar({ habits, notes }: MonthlyCalendarProps) {
   const emptyDays = Array.from({ length: startDayOfWeek })
 
   const getDayData = (date: Date) => {
-    const dateStr = date.toISOString().split('T')[0]
+    const dateStr = toLocalDateKey(date)
 
     const completed = habits.filter(h =>
       h.entries.some((e: any) => {
-        const eDateStr = e.date instanceof Date ? e.date.toISOString().split('T')[0] : new Date(e.date).toISOString().split('T')[0]
+        const eDateStr = toLocalDateKey(e.date)
         return eDateStr === dateStr && e.completed
       })
     )
@@ -36,7 +37,7 @@ export function MonthlyCalendar({ habits, notes }: MonthlyCalendarProps) {
     const missed = habits.filter(h => !completed.find(c => c.id === h.id))
 
     const note = notes.find(n => {
-      const nDateStr = n.date instanceof Date ? n.date.toISOString().split('T')[0] : new Date(n.date).toISOString().split('T')[0]
+      const nDateStr = toLocalDateKey(n.date)
       return nDateStr === dateStr
     })?.note || ''
 

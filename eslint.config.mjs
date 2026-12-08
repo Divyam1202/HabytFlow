@@ -13,6 +13,7 @@ const eslintConfig = defineConfig([
       "scripts/dev/**/*.js",
       "scratch/**/*.js",
       "src/lib/**/*.test.js",
+      "src/utils/**/*.test.js",
     ],
     languageOptions: {
       sourceType: "commonjs",

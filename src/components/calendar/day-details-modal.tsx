@@ -7,6 +7,7 @@ import { Check, X } from 'lucide-react'
 import { Textarea } from '@/components/ui/textarea'
 import { Button } from '@/components/ui/button'
 import { saveDayNote } from '@/actions/note-actions'
+import { toLocalDateKey } from '@/utils/date-utils'
 
 interface DayDetailsModalProps {
   date: Date | null
@@ -24,10 +25,14 @@ export function DayDetailsModal({ date, isOpen, onClose, completedHabits, missed
   if (!date) return null
 
   const handleSaveNote = async () => {
+    const dateStr = toLocalDateKey(date)
+    if (!dateStr) return
     setSaving(true)
-    const dateStr = date.toISOString().split('T')[0]
-    await saveDayNote(dateStr, note)
-    setSaving(false)
+    try {
+      await saveDayNote(dateStr, note)
+    } finally {
+      setSaving(false)
+    }
   }
 
   const total = completedHabits.length + missedHabits.length

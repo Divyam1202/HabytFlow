@@ -73,7 +73,7 @@ function makeMockModel(shouldFail = false) {
   return { Model, ops }
 }
 
-function makeMockMongoose(shouldFail = false) {
+function makeMockMongoose() {
   const sessionOps = {
     startSessionCalls: 0,
     withTransactionCalls: 0,
@@ -115,7 +115,7 @@ function fullDeps(habitModel, dailyMetricModel, sportsLogModel, mongoose) {
   }
 }
 
-test('syncCanonicalCollectionsFromState persists habits successfully', async (t) => {
+test('syncCanonicalCollectionsFromState persists habits successfully', async () => {
   const syncCanonicalCollectionsFromState = await loadModule()
   const habitModel = makeMockModel()
   const dailyMetricModel = makeMockModel()
@@ -136,7 +136,7 @@ test('syncCanonicalCollectionsFromState persists habits successfully', async (t)
   assert.equal(habitModel.ops.insertManyCalls[0].docs.length, 2)
 })
 
-test('syncCanonicalCollectionsFromState handles empty grid data', async (t) => {
+test('syncCanonicalCollectionsFromState handles empty grid data', async () => {
   const syncCanonicalCollectionsFromState = await loadModule()
   const habitModel = makeMockModel()
   const dailyMetricModel = makeMockModel()
@@ -155,7 +155,7 @@ test('syncCanonicalCollectionsFromState handles empty grid data', async (t) => {
   assert.equal(habitModel.ops.insertManyCalls.length, 0)
 })
 
-test('syncCanonicalCollectionsFromState preserves existing records when Habit insert fails', async (t) => {
+test('syncCanonicalCollectionsFromState preserves existing records when Habit insert fails', async () => {
   const syncCanonicalCollectionsFromState = await loadModule()
   const habitModel = makeMockModel(true)
   const dailyMetricModel = makeMockModel()
@@ -177,7 +177,7 @@ test('syncCanonicalCollectionsFromState preserves existing records when Habit in
   assert.equal(habitModel.ops.deleteManyCalls.length, 1)
 })
 
-test('syncCanonicalCollectionsFromState uses transaction session for Habit writes', async (t) => {
+test('syncCanonicalCollectionsFromState uses transaction session for Habit writes', async () => {
   const syncCanonicalCollectionsFromState = await loadModule()
   const habitModel = makeMockModel()
   const { mongoose } = makeMockMongoose()
@@ -192,7 +192,7 @@ test('syncCanonicalCollectionsFromState uses transaction session for Habit write
   assert.ok(habitModel.ops.insertManyCalls.length > 0)
 })
 
-test('syncCanonicalCollectionsFromState creates DailyMetric when nutrition present', async (t) => {
+test('syncCanonicalCollectionsFromState creates DailyMetric when nutrition present', async () => {
   const syncCanonicalCollectionsFromState = await loadModule()
   const habitModel = makeMockModel()
   const dailyMetricModel = makeMockModel()
@@ -210,7 +210,7 @@ test('syncCanonicalCollectionsFromState creates DailyMetric when nutrition prese
   assert.equal(dailyMetricModel.ops.createCalls[0].userId, 'user-123')
 })
 
-test('syncCanonicalCollectionsFromState skips DailyMetric when no nutrition values', async (t) => {
+test('syncCanonicalCollectionsFromState skips DailyMetric when no nutrition values', async () => {
   const syncCanonicalCollectionsFromState = await loadModule()
   const habitModel = makeMockModel()
   const dailyMetricModel = makeMockModel()

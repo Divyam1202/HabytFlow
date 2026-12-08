@@ -5,6 +5,7 @@ import Notification from '@/models/Notification'
 import NotificationLog from '@/models/NotificationLog'
 import UserState from '@/models/UserState'
 import { auth } from '@/lib/auth'
+import type { LegacyUserState } from '@/lib/types/legacy-state'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,9 +44,12 @@ export async function POST(req: NextRequest) {
     const snoozeMins = SNOOZE_DURATIONS[duration] ?? 15
     const snoozedUntil = new Date(Date.now() + snoozeMins * 60 * 1000)
 
-    // Update Notification record
+    // Update Notification record — always scoped to the authenticated user
     if (notificationId) {
-      await Notification.findByIdAndUpdate(notificationId, { status: 'snoozed', snoozedUntil }).catch(() => {})
+      await Notification.findOneAndUpdate(
+        { _id: notificationId, userId: session.user.id },
+        { status: 'snoozed', snoozedUntil },
+      ).catch(() => {})
     } else {
       await Notification.findOneAndUpdate(
         { userId: session.user.id, habitId: String(habitId), status: { $in: ['delivered', 'pending', 'opened'] } },
@@ -73,11 +77,11 @@ export async function POST(req: NextRequest) {
     if (duration !== 'tomorrow') {
       if (userState?.stateData) {
         try {
-          const state = JSON.parse(userState.stateData)
+          const state = JSON.parse(userState.stateData) as LegacyUserState
           const triggerTime = addMinutesToHHMM(currentTime, snoozeMins)
           if (!state.snoozedReminders) state.snoozedReminders = []
           // Remove any existing snooze for this habit then add new
-          state.snoozedReminders = state.snoozedReminders.filter((s: any) => s.habitId !== Number(habitId))
+          state.snoozedReminders = state.snoozedReminders.filter((s) => s.habitId !== Number(habitId))
           state.snoozedReminders.push({ habitId: Number(habitId), triggerTime })
           userState.stateData = JSON.stringify(state)
           await userState.save()

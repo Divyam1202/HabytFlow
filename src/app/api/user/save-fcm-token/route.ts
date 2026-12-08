@@ -14,11 +14,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const { userId, token } = await request.json();
+    const { token } = await request.json();
 
-    if (!userId || !token || userId !== session.user.id) {
+    if (!token) {
       return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
     }
+
+    // Use the authenticated user's ID only — never trust client-provided userId.
+    const userId = session.user.id;
 
     await connectMongo();
 

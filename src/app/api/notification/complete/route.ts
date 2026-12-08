@@ -5,6 +5,7 @@ import TelemetryEvent from '@/models/TelemetryEvent'
 import Notification from '@/models/Notification'
 import NotificationLog from '@/models/NotificationLog'
 import { auth } from '@/lib/auth'
+import type { LegacyUserState } from '@/lib/types/legacy-state'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,8 +23,8 @@ export async function POST(req: NextRequest) {
     const userState = await UserState.findOne({ userId: session.user.id })
     if (!userState?.stateData) return NextResponse.json({ error: 'User state not found' }, { status: 404 })
 
-    let state: any = {}
-    try { state = JSON.parse(userState.stateData) } catch {
+    let state: LegacyUserState = {}
+    try { state = JSON.parse(userState.stateData) as LegacyUserState } catch {
       return NextResponse.json({ error: 'Failed to parse user state' }, { status: 500 })
     }
 
@@ -35,7 +36,7 @@ export async function POST(req: NextRequest) {
 
     let habitName = '', category = ''
     if (state.gridData) {
-      state.gridData = state.gridData.map((h: any) => {
+      state.gridData = state.gridData.map((h) => {
         if (h.id !== parsedHabitId) return h
         habitName = h.name
         category = h.category
@@ -49,12 +50,12 @@ export async function POST(req: NextRequest) {
     userState.stateData = JSON.stringify(state)
     await userState.save()
 
-    // Update Notification record if provided
+    // Update Notification record if provided — always scoped to the authenticated user
     if (notificationId) {
-      await Notification.findByIdAndUpdate(notificationId, {
-        status: 'completed',
-        completedAt: new Date(),
-      }).catch(() => { /* non-critical */ })
+      await Notification.findOneAndUpdate(
+        { _id: notificationId, userId: session.user.id },
+        { status: 'completed', completedAt: new Date() },
+      ).catch(() => { /* non-critical */ })
     } else {
       // Best-effort: update latest unresolved notification for this habit
       await Notification.findOneAndUpdate(
